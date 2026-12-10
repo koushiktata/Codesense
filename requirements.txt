@@ -1,7 +1,21 @@
-# Stores
-chromadb==1.5.9
-rank-bm25==0.2.2
-networkx==3.7
-
-# Tests
-pytest==9.2.0
+fastapi
+uvicorn
+streamlit
+requests
+pydantic
+pydantic-settings
+python-dotenv
+python-jose[cryptography]
+bcrypt
+python-multipart
+# ingestion and parsing (git must be on PATH)
+numpy
+networkx
+pyyaml
+pillow
+chromadb
+rank-bm25               # BM25 keyword retrieval (app/stores/bm25.py)
+sentence-transformers   # all-MiniLM-L6-v2; set USE_TF=0 if a broken TensorFlow is installed
+# testing
+pytest
+httpx

@@ -1,120 +1,154 @@
-"""Stores: per-repo isolation and path safety (FR-8.4), hybrid retrieval (FR-3.3),
-graph flow/impact (FR-5.1, FR-5.2), citation metadata round-trip (FR-1.5)."""
+"""Stores read layer over a real pipeline index (the mini Oscar-style repo from test_ingest).
+
+FR-3.3 hybrid retrieval, FR-3.4 code-aware tokens + filters, FR-3.5/3.6 safe line reads,
+FR-4.1 cross-modal links, FR-5.1 flow, FR-5.2 impact, FR-8.4 per-repo isolation.
+"""
+
+import zipfile
 
 import pytest
 
-from app.ingest.chunk import CODE, TEXT, Chunk
-from app.stores.bm25 import BM25Store, tokenize
-from app.stores.graph import KIND_FUNCTION, KIND_TEMPLATE, KIND_URL, KIND_VIEW, CodeGraph, node_id
-from app.stores.vector import VectorStore
-from app.stores.workspace import Workspace, WorkspaceError
+from app import stores
+from app.ingest import pipeline
+from app.ingest.embedder import HashEmbedder
+from app.stores import IndexNotReady, WorkspaceError, WorkspaceManager, get_index
+from app.stores.bm25 import tokenize
+from tests.test_ingest import make_repo
 
-CHUNKS = [
-    Chunk("app/views.py", "class ProductDetailView: def get(self): render detail", "class", CODE, 10, 30, symbol="app.views.ProductDetailView"),
-    Chunk("app/basket.py", "def add_to_basket(request): basket.add(product)", "function", CODE, 1, 5, symbol="app.basket.add_to_basket"),
-    Chunk("docs/index.md", "Installation guide for the sandbox site", "doc", TEXT, 1, 3),
-]
+VIEW = "symbol:oscar.apps.basket.views.BasketView"
+TEMPLATE = "template:oscar/basket/basket.html"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    from app import config
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    monkeypatch.setenv("EMBEDDING_BACKEND", "hash")
+    config.get_settings.cache_clear()
+    stores._cache.clear()
+    yield
+    config.get_settings.cache_clear()
 
 
 @pytest.fixture
-def ws(tmp_path):
-    w = Workspace(tmp_path, "repo1")
-    w.create()
-    (w.source_dir / "app").mkdir()
-    (w.source_dir / "app" / "views.py").write_text("a\nb\nc\n", encoding="utf-8")
-    return w
+def root(tmp_path):
+    repo = make_repo(tmp_path / "src")
+    zpath = tmp_path / "repo.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        for p in repo.rglob("*"):
+            if p.is_file():
+                zf.write(p, f"mini-oscar/{p.relative_to(repo).as_posix()}")
+    manager = WorkspaceManager(tmp_path / "ws")
+    manifest = pipeline.ingest("oscar1", zip_path=zpath, manager=manager, embedder=HashEmbedder())
+    assert manifest["status"] == "completed", manifest
+    return manager.root
 
 
-# ---- workspace ----
+@pytest.fixture
+def index(root):
+    return get_index("oscar1", root)
 
-@pytest.mark.parametrize("bad", ["../x", "a/b!", "", "x" * 65])
-def test_rejects_bad_repo_id(tmp_path, bad):
+
+# ---- loading / isolation ----
+
+def test_get_index_caches_and_rejects_unknown(root, index):
+    assert get_index("oscar1", root) is index
+    assert len(index.chunks) == index.manifest["chunks"]
     with pytest.raises(WorkspaceError):
-        Workspace(tmp_path, bad)
-
-
-@pytest.mark.parametrize("bad", ["../../etc/passwd", "/etc/passwd", "C:/Windows/win.ini", "app/../../index/bm25.json"])
-def test_resolve_blocks_escape(ws, bad):
+        get_index("missing", root)
     with pytest.raises(WorkspaceError):
-        ws.resolve(bad)
+        get_index("../oscar1", root)
 
 
-def test_other_repo_not_reachable(tmp_path, ws):
-    other = Workspace(tmp_path, "repo2")
-    other.create()
-    (other.source_dir / "secret.txt").write_text("x", encoding="utf-8")
-    with pytest.raises(WorkspaceError):
-        ws.resolve("../../repo2/source/secret.txt")
+def test_not_ready_before_ingest(root):
+    WorkspaceManager(root).create("empty")
+    with pytest.raises(IndexNotReady):
+        get_index("empty", root)
 
 
-def test_read_lines_range(ws):
-    assert ws.read_lines("app/views.py", 2, 3) == [(2, "b"), (3, "c")]
-    assert ws.line_count("app/views.py") == 3
-    assert ws.is_file("app/views.py") and not ws.is_file("nope.py")
-
-
-# ---- chunk ----
-
-def test_chunk_metadata_roundtrip():
-    c = Chunk("a.py", "x", "function", CODE, 3, 9, symbol="a.f", metadata={"linked_to": "view:a.f"})
-    back = Chunk.from_metadata(c.text, c.to_metadata())
-    assert back == c and back.id == c.id and back.citation == "a.py:3-9"
-
-
-# ---- bm25 ----
+# ---- retrieval ----
 
 def test_tokenize_splits_identifiers():
-    tokens = tokenize("ProductDetailView add_to_basket")
-    assert {"productdetailview", "product", "detail", "view", "add_to_basket", "basket"} <= set(tokens)
+    assert {"basketview", "basket", "view", "get_voucher_form", "voucher", "form"} <= set(
+        tokenize("BasketView.get_voucher_form"))
 
 
-def test_bm25_search_filter_and_persist(ws):
-    store = BM25Store(ws)
-    store.build(CHUNKS)
-    assert store.search("product detail")[0].chunk.symbol == "app.views.ProductDetailView"
-    assert all(h.chunk.modality == TEXT for h in store.search("sandbox detail", filters={"modality": TEXT}))
-
-    reloaded = BM25Store(ws)
-    assert reloaded.load() and reloaded.count() == 3
-    assert reloaded.search("basket")[0].retriever == "bm25"
+def test_vector_uses_chroma_and_matches_numpy(index):
+    assert index.vector.backend == "chroma"
+    chroma_hits = index.vector.search("basket voucher form", k=5)
+    index.vector._collection = None  # force numpy fallback on the same vectors
+    index.vector._matrix = __import__("numpy").load(index.workspace.index_dir / "embeddings.npy")
+    numpy_hits = index.vector.search("basket voucher form", k=5)
+    assert [h.chunk.id for h in chroma_hits][:3] == [h.chunk.id for h in numpy_hits][:3]
 
 
-def test_bm25_empty(ws):
-    store = BM25Store(ws)
-    assert not store.load()
-    store.build([])
-    assert store.search("anything") == []
+def test_bm25_finds_identifier_and_filters(index):
+    top = index.bm25.search("get_voucher_form", k=3)
+    assert top[0].chunk.symbol == "BasketView.get_voucher_form"
+    logs = index.bm25.search("voucher", k=10, filters={"modality": "log"})
+    assert logs and all(h.chunk.modality == "log" for h in logs)
+    with pytest.raises(ValueError):
+        index.bm25.search("x", filters={"text": "nope"})
 
 
-# ---- vector ----
-
-def test_vector_query_and_filter(ws):
-    store = VectorStore(ws)
-    store.add(CHUNKS, [[1, 0, 0], [0, 1, 0], [0, 0, 1]])
-    top = store.query([1, 0.1, 0], k=1)[0]
-    assert top.chunk == CHUNKS[0] and top.retriever == "vector"
-    assert [h.chunk.path for h in store.query([1, 0, 0], k=3, filters={"modality": TEXT})] == ["docs/index.md"]
-    store.add(CHUNKS[:1], [[1, 0, 0]])  # re-ingest upserts, no duplicates
-    assert store.count() == 3
+def test_hybrid_search_fuses_both(index):
+    hits = index.hybrid_search("voucher form in basket view", k=5, filters={"modality": "code"})
+    assert hits and all(h.retriever == "hybrid" and h.chunk.modality == "code" for h in hits)
+    assert any(h.chunk.symbol and "BasketView" in h.chunk.symbol for h in hits)
 
 
 # ---- graph ----
 
-def test_graph_flow_impact_and_persist(ws):
-    g = CodeGraph(ws)
-    url = g.add_node(KIND_URL, "/product/<pk>/")
-    view = g.add_node(KIND_VIEW, "app.views.ProductDetailView", path="app/views.py", start_line=10)
-    tpl = g.add_node(KIND_TEMPLATE, "templates/detail.html")
-    helper = node_id(KIND_FUNCTION, "app.utils.price")
-    g.add_edge(url, view, "routes_to")
-    g.add_edge(view, tpl, "renders")
-    g.add_edge(view, helper, "calls")
-    g.save()
+def test_find_prefers_definitions(index):
+    assert index.graph.find("BasketView")[0]["id"] == VIEW
 
-    loaded = CodeGraph(ws)
-    assert loaded.load()
-    flow = loaded.trace(url, direction="out")
-    assert {(e["source"], e["target"]) for e in flow} == {(url, view), (view, tpl), (view, helper)}
-    assert {e["source"] for e in loaded.impact(helper)} == {view, url}
-    assert loaded.find("ProductDetailView")[0]["id"] == view
-    assert loaded.node(helper)["external"] is True
+
+def test_flow_url_to_view_to_template(index):
+    edges = {(e["source"], e["target"]) for e in index.graph.flow("url:basket:summary")}
+    assert ("url:basket:summary", "name:BasketView") in edges
+    assert ("name:BasketView", VIEW) in edges
+    assert (VIEW, TEMPLATE) in edges
+
+
+def test_impact_reaches_url_and_callers(index):
+    sources = {e["source"] for e in index.graph.impact(VIEW)}
+    assert "url:basket:summary" in sources
+    callers = {e["source"] for e in index.graph.impact("symbol:oscar.apps.basket.views.compute_total")}
+    assert "symbol:oscar.apps.basket.views.BasketView.get_voucher_form" in callers
+
+
+def test_graph_nodes_map_to_citable_chunks(index):
+    assert index.graph.chunks_for(VIEW)[0].kind == "class"
+    assert index.graph.chunks_for(TEMPLATE)[0].metadata["template"] == "oscar/basket/basket.html"
+    assert index.graph.chunks_for("url:basket:summary")[0].kind == "url_map"
+
+
+# ---- cross-modal ----
+
+def test_linked_follows_image_to_template(index):
+    img = next(c for c in index.chunks if c.modality == "image")
+    relations = {rel for rel, _ in index.linked(img)}
+    assert "depicts_template" in relations
+
+
+# ---- workspace reads (citations) ----
+
+def test_read_lines_matches_chunk_citation(index):
+    chunk = next(c for c in index.chunks if c.symbol == "BasketView.get_voucher_form")
+    lines = index.workspace.read_lines(chunk.path, chunk.start_line, chunk.end_line)
+    assert lines[0][0] == chunk.start_line and "def get_voucher_form" in lines[0][1]
+    assert index.workspace.is_file(chunk.path)
+
+
+@pytest.mark.parametrize("bad", ["../../ws/oscar1/index/manifest.json", "/etc/passwd", "C:/Windows/win.ini",
+                                 "images/../../index/manifest.json"])
+def test_read_blocks_escape(index, bad):
+    assert not index.workspace.is_file(bad)
+    with pytest.raises(WorkspaceError):
+        index.workspace.read_lines(bad)
+
+
+def test_read_rejects_bad_range(index):
+    path = index.chunks[0].path
+    with pytest.raises(WorkspaceError):
+        index.workspace.read_lines(path, 5, 2)
