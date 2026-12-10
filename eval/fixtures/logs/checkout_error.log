@@ -1,0 +1,14 @@
+2026-12-09 14:02:11,402 INFO [oscar.checkout] Order #100023: payment details submitted (user_id=42)
+2026-12-09 14:02:11,518 INFO [oscar.checkout] Order #100023: payment authorised by gateway (ref=PX-88213)
+2026-12-09 14:02:11,603 ERROR [django.request] Internal Server Error: /checkout/preview/
+Traceback (most recent call last):
+  File "/app/src/oscar/apps/checkout/views.py", line 665, in submit
+    return self.handle_order_placement(
+  File "/app/src/oscar/apps/checkout/mixins.py", line 110, in handle_order_placement
+    order = self.place_order(
+  File "/app/src/oscar/apps/checkout/mixins.py", line 162, in place_order
+    order = OrderCreator().place_order(
+  File "/app/src/oscar/apps/order/utils.py", line 72, in place_order
+    raise ValueError(
+ValueError: There is already an order with number 100023
+2026-12-09 14:02:11,604 WARNING [oscar.checkout] Order #100023: payment taken but order placement failed; manual reconciliation required

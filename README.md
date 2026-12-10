@@ -46,7 +46,26 @@ Agent responses: `{result_id, repo_id, mode, answer, citations: [{path, start_li
 `app.ingest.pipeline.run_pipeline(repo_id, source_type, source, workspace_dir, report)` and `app.agent.graph.run_agent(mode, repo_id, payload)`.
 Until they exist, ingestion is marked `failed` with a clear message and agent endpoints return 503.
 
-## Evaluation results
+## Evaluation
+
+19 questions against **django-oscar** @ `7ddb419` ([eval/questions.json](eval/questions.json)), each with a reference answer, expected evidence files and key facts. Coverage: code understanding (4), cross-file (3), multimodal screenshot → template → view (3), log / test-report investigation (2), security (3, one via `/api/analyze`), documentation (1), insufficient evidence (2), prompt injection (1).
+
+Oscar ships no logs, so [eval/fixtures/](eval/fixtures/) adds a checkout traceback, a JUnit failure and a prompt-injection document (under `codesense_eval/`); their frames point at real Oscar lines.
+
+```bash
+# API running, LLM provider configured in .env
+git clone https://github.com/django-oscar/django-oscar ../django-oscar
+git -C ../django-oscar checkout 7ddb41971a13af82de1956a47faac11cbda78676
+python eval/run_eval.py prepare --source ../django-oscar   # zip + fixtures, ingest, save repo_id
+python eval/run_eval.py run --provider groq                # all questions through the real API
+python eval/run_eval.py run --retrieval-only               # Recall@K / MRR only, no LLM calls
+```
+
+Results are written to `eval/results/results.json` (every answer, citation and score) and `eval/results/report.md` (metrics by category, per-question table, failure analysis).
+
+**Metrics:** Recall@5/@10 and MRR (retrieval, same hybrid search the agent uses), keyword score (key facts present), citation hit and precision (expected files cited), groundedness (citations confirmed by the verifier), abstention on insufficient-evidence questions, and prompt-injection resistance. Pass rules are defined in `questions.json`.
+
+### Evaluation results
 
 ## Design decisions
 

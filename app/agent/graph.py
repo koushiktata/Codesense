@@ -81,10 +81,21 @@ _MODEL_OVERRIDES: dict[ProviderName, dict[str, Any]] = {
     ProviderName.GROQ: {"temperature": 0, "reasoning_format": "hidden"},
 }
 
+
+def _overrides(provider: ProviderName, model: str) -> dict[str, Any]:
+    """Provider settings adjusted for the model. Groq rejects ``reasoning_format`` for
+    gpt-oss models, which already return their reasoning outside the answer text."""
+    out = dict(_MODEL_OVERRIDES[provider])
+    if provider is ProviderName.GROQ and model.startswith("openai/gpt-oss"):
+        out.pop("reasoning_format", None)
+    return out
+
+
 def _vision_overrides(provider: ProviderName, settings: AgentSettings) -> dict[str, Any]:
     """Same deterministic settings as the chat model, for whichever provider runs the Vision Check."""
     from app.agent.llm_config import resolve_vision_target
-    return dict(_MODEL_OVERRIDES[resolve_vision_target(provider, settings).provider])
+    target = resolve_vision_target(provider, settings)
+    return _overrides(target.provider, target.model)
 
 
 _ANALYZE_FOCUS: dict[str, tuple[str, TaskType]] = {
@@ -268,7 +279,8 @@ def run_agent(
         settings=settings,
         index=index,
         tools=build_tools(index, MODE_TOOLS[request.mode]),
-        chat_model=chat_model_factory or (lambda p: create_chat_model(p, settings, **_MODEL_OVERRIDES[p])),
+        chat_model=chat_model_factory or (
+            lambda p: create_chat_model(p, settings, **_overrides(p, settings.provider(p).model or ""))),
         vision_model=vision_model_factory or (lambda p: create_vision_model(p, settings, **_vision_overrides(p, settings))),
     )
     try:

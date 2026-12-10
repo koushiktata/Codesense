@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="2.104">
+    <testcase classname="tests.integration.basket.test_models.TestAddingAProductToABasket" name="test_cannot_add_a_product_without_price" time="0.412">
+      <failure message="ValueError: Strategy hasn't found a price for product Book without stockrecord">Traceback (most recent call last):
+  File "/app/tests/integration/basket/test_models.py", line 58, in test_cannot_add_a_product_without_price
+    self.basket.add_product(self.product)
+  File "/app/src/oscar/apps/basket/abstract_models.py", line 261, in add_product
+    raise ValueError("Strategy hasn't found a price for product %s" % product)
+ValueError: Strategy hasn't found a price for product Book without stockrecord</failure>
+    </testcase>
+    <testcase classname="tests.integration.basket.test_models.TestAddingAProductToABasket" name="test_creates_a_line" time="0.301"/>
+    <testcase classname="tests.integration.basket.test_models.TestAddingAProductToABasket" name="test_merges_quantities" time="0.288"/>
+  </testsuite>
+</testsuites>

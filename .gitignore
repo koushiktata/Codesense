@@ -7,3 +7,4 @@ venv/
 .pytest_cache/
 .ruff_cache/
 .venv-1/
+eval/build/
