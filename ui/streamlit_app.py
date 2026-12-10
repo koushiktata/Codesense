@@ -111,6 +111,9 @@ def sidebar() -> dict | None:
             st.session_state.clear()
             st.rerun()
         st.divider()
+        st.selectbox("LLM provider", ["groq", "openai", "gemini", "best"], key="provider",
+                     help="best runs every configured provider and keeps the best-verified answer")
+        st.divider()
 
         resp = api("GET", "/api/repository")
         repos = resp.json() if resp is not None and resp.ok else []
@@ -182,6 +185,10 @@ def status_panel(repo: dict) -> None:
         st.session_state.poll = True  # handled at the end of the script so all tabs render first
 
 
+def provider() -> str:
+    return st.session_state.get("provider", "groq")
+
+
 def require_ready(repo: dict | None) -> bool:
     if repo is None:
         st.info("Ingest a repository first.")
@@ -206,11 +213,17 @@ def chat_page(repo: dict | None) -> None:
             st.markdown(question)
         prior = [{"role": m["role"], "content": m["content"]} for m in history[-10:]]
         with st.chat_message("assistant"), st.spinner("Investigating..."):
-            resp = api("POST", "/api/chat", json={"repo_id": repo["repo_id"], "question": question, "history": prior})
+            resp = api("POST", "/api/chat", json={"repo_id": repo["repo_id"], "question": question, "history": prior,
+                                                     "provider": provider()})
             if resp is not None and resp.ok:
                 data = resp.json()
                 st.markdown(data["answer"])
+                extra = data.get("extra", {})
+                st.caption(f"{extra.get('provider') or '-'} · {extra.get('model') or ''} · "
+                           f"{(extra.get('verification') or {}).get('status', 'unverified')}")
                 show_citations(data["citations"])
+                for note in extra.get("limitations") or []:
+                    st.warning(note)
                 history.append({"role": "user", "content": question})
                 history.append({"role": "assistant", "content": data["answer"], "citations": data["citations"]})
             elif resp is not None:
@@ -227,7 +240,8 @@ def analyze_page(repo: dict | None) -> None:
     if submitted:
         with st.spinner("Analyzing..."):
             resp = api("POST", "/api/analyze",
-                       json={"repo_id": repo["repo_id"], "focus": focus, "path": path.strip() or None})
+                       json={"repo_id": repo["repo_id"], "focus": focus, "path": path.strip() or None,
+                             "provider": provider()})
         render_agent_result(resp)
 
 
@@ -246,7 +260,7 @@ def tests_page(repo: dict | None) -> None:
         with st.spinner("Generating tests..."):
             resp = api("POST", "/api/generate-tests", json={
                 "repo_id": repo["repo_id"], "target_path": target.strip(),
-                "symbol": symbol.strip() or None, "framework": framework,
+                "symbol": symbol.strip() or None, "framework": framework, "provider": provider(),
             })
         render_agent_result(resp)
 
