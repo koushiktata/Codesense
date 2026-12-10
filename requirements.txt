@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+streamlit
+requests
+pydantic
+pydantic-settings
+python-dotenv
+python-jose[cryptography]
+bcrypt
+python-multipart
+# testing
+pytest
+httpx
