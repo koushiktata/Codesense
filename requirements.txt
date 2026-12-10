@@ -1,0 +1,8 @@
+# Ingestion and parsing (git must be on PATH)
+numpy
+networkx
+pyyaml
+pillow
+chromadb
+sentence-transformers   # all-MiniLM-L6-v2; set USE_TF=0 if a broken TensorFlow is installed
+pytest>=7
