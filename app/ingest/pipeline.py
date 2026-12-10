@@ -185,3 +185,25 @@ def load_index(ws: Workspace) -> tuple[list[Chunk], np.ndarray, nx.DiGraph]:
         chunks = [Chunk.from_dict(json.loads(line)) for line in fh]
     graph = nx.node_link_graph(json.loads((d / "graph.json").read_text(encoding="utf-8")), edges="links")
     return chunks, np.load(d / "embeddings.npy"), graph
+
+
+_PROGRESS = {"fetching": 0.05, "parsing": 0.2, "linking": 0.6, "embedding": 0.7, "indexing": 0.9}
+
+
+def run_pipeline(repo_id: str, source_type: str, source: str, workspace_dir: Path, report) -> dict:
+    """Entry point used by app.services: report(stage, progress, message); raises on failure."""
+    def on_status(stage: str, info: dict):
+        if stage in _PROGRESS:
+            detail = ", ".join(f"{k}={info[k]}" for k in ("files", "parsed", "chunks") if k in info)
+            report(stage, _PROGRESS[stage], detail or None)
+
+    manager = WorkspaceManager(Path(workspace_dir).parent)
+    kwargs = {"url": source} if source_type == "git" else {"zip_path": Path(source)}
+    manifest = ingest(repo_id, manager=manager, on_status=on_status, **kwargs)
+    if manifest["status"] != "completed":
+        raise RuntimeError(manifest.get("error", "Ingestion failed"))
+    src = manifest.get("source", {})
+    return {"branch": src.get("branch"), "commit": src.get("commit"), "files": manifest["files_indexed"],
+            "chunks": manifest["chunks"], "graph_edges": manifest["graph_edges"],
+            "cross_modal_links": manifest["cross_modal_links"], "embedding_model": manifest["embedding_model"],
+            "skipped": manifest["skipped_count"], "parse_errors": len(manifest["parse_errors"])}
