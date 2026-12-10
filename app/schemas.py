@@ -83,20 +83,27 @@ class ChatMessage(BaseModel):
     content: str = Field(max_length=20_000)
 
 
+Provider = Literal["groq", "openai", "gemini", "best"]
+_PROVIDER_DOC = "LLM provider: groq, openai, gemini, or best (run every configured provider, keep the best answer)"
+
+
 class ChatRequest(BaseModel):
     repo_id: str
     question: str = Field(min_length=1, max_length=4_000)
     history: list[ChatMessage] = Field(default_factory=list, max_length=20)
+    provider: Provider = Field("groq", description=_PROVIDER_DOC)
 
 
 class AnalyzeRequest(BaseModel):
     repo_id: str
+    provider: Provider = Field("groq", description=_PROVIDER_DOC)
     focus: Literal["quality", "security", "structure", "all"] = "all"
     path: str | None = Field(default=None, max_length=1_000, description="Optional file or folder to limit the analysis to")
 
 
 class GenerateTestsRequest(BaseModel):
     repo_id: str
+    provider: Provider = Field("groq", description=_PROVIDER_DOC)
     target_path: str = Field(min_length=1, max_length=1_000, description="File to generate tests for")
     symbol: str | None = Field(default=None, max_length=200, description="Optional function or class name")
     framework: Literal["pytest", "unittest"] = "pytest"

@@ -16,6 +16,15 @@ pillow
 chromadb
 rank-bm25               # BM25 keyword retrieval (app/stores/bm25.py)
 sentence-transformers   # all-MiniLM-L6-v2; set USE_TF=0 if a broken TensorFlow is installed
+# agent (LangGraph + LLM providers; install only the providers you configure)
+langgraph
+langchain-core
+langchain-groq
+langchain-openai
+langchain-google-genai
+# read-only static scan tool
+bandit
+ruff
 # testing
 pytest
 httpx
